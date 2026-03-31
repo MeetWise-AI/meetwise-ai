@@ -3,3 +3,4 @@ uvicorn[standard]
 google-generativeai
 python-multipart
 python-dotenv
+jinja2
