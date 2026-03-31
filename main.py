@@ -111,3 +111,22 @@ async def upload_audio(
 
     print(f"[POST /upload-audio] saved audio for '{name}' in room '{room_code}' → {save_path} ({len(contents)} bytes)")
     return {"success": True, "saved_to": save_path}
+
+# ── Summaries ──
+summaries = {}
+
+def save_summary(room_code: str, summary_data: dict) -> str:
+    import uuid
+    summary_id = "sum_" + uuid.uuid4().hex[:8]
+    summaries[summary_id] = {
+        "summary_id": summary_id,
+        "room_code": room_code,
+        **summary_data
+    }
+    room = get_room(room_code)
+    if room:
+        room["summary_id"] = summary_id
+    return summary_id
+
+def get_summary(summary_id: str):
+    return summaries.get(summary_id)
