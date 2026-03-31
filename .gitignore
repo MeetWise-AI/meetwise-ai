@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+audio_store/
+summaries/
+*.pyc
+.DS_Store
+test_audio/
