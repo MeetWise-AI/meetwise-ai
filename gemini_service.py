@@ -1,20 +1,20 @@
 # gemini_service.py
 import os
 import json
-import google.generativeai as genai
+from google import genai
 from dotenv import load_dotenv
 
 load_dotenv()
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 
-model = genai.GenerativeModel("gemini-1.5-flash")
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+MODEL = "gemini-2.0-flash"
 
 
 def transcribe_audio(audio_path: str, speaker_name: str) -> str:
     """Send an audio file to Gemini and get back a transcription."""
     print(f"[gemini] transcribing audio for '{speaker_name}' from {audio_path}")
 
-    audio_file = genai.upload_file(audio_path)
+    audio_file = client.files.upload(file=audio_path)
 
     prompt = f"""You are a meeting transcription engine optimized for Indian English speakers.
 
@@ -31,7 +31,10 @@ Rules:
 
 Return ONLY the transcription text. No headers, no labels, no explanations."""
 
-    response = model.generate_content([prompt, audio_file])
+    response = client.models.generate_content(
+        model=MODEL,
+        contents=[prompt, audio_file]
+    )
     transcript = response.text.strip()
     print(f"[gemini] transcription done for '{speaker_name}': {len(transcript)} chars")
     return transcript
@@ -105,9 +108,12 @@ Use this exact format:
         "Topics raised but not concluded"
     ],
     "detailed_notes": "Longer narrative for those who want full depth"
-}}"""
+}}
 
-    response = model.generate_content(prompt + "\n\nTRANSCRIPT:\n" + merged_transcript)
+TRANSCRIPT:
+{merged_transcript}"""
+
+    response = client.models.generate_content(model=MODEL, contents=prompt)
     raw = response.text.strip()
 
     # Strip markdown backticks if Gemini wraps the JSON
@@ -122,7 +128,6 @@ Use this exact format:
     except json.JSONDecodeError as e:
         print(f"[gemini] JSON parse error: {e}")
         print(f"[gemini] raw response: {raw[:500]}")
-        # Return a fallback structure so the app doesn't crash
         summary = {
             "meeting_title": "Meeting Summary",
             "meeting_type": meeting_type,
@@ -140,16 +145,12 @@ Use this exact format:
 
 
 def process_meeting(room_code: str, room_data: dict) -> dict:
-    """
-    Full pipeline: transcribe each participant → merge → summarize.
-    Called by the end-meeting endpoint in main.py.
-    """
+    """Full pipeline: transcribe each participant → merge → summarize."""
     print(f"[gemini] processing meeting for room {room_code}")
 
     participants = room_data.get("participants", [])
     meeting_type = room_data.get("meeting_type", "general")
 
-    # Step 1: Transcribe each participant's audio
     transcripts = {}
     for name in participants:
         audio_path = os.path.join("audio_store", room_code, f"{name}.webm")
@@ -172,11 +173,8 @@ def process_meeting(room_code: str, room_data: dict) -> dict:
             "detailed_notes": ""
         }
 
-    # Step 2: Merge transcripts
     merged = merge_transcripts(transcripts)
     print(f"[gemini] merged transcript: {len(merged)} chars")
 
-    # Step 3: Summarize
     summary = summarize_meeting(merged, meeting_type, list(transcripts.keys()))
-
     return summary
