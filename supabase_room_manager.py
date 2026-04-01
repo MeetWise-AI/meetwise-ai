@@ -5,6 +5,7 @@ If the backend database key is missing, the module falls back to in-memory
 storage so the app can still run locally.
 """
 
+import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ SUPABASE_DB_KEY = (
     or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 )
 DB_ENABLED = bool(SUPABASE_URL and SUPABASE_DB_KEY)
+LOCAL_STATE_FILE = os.getenv("MEETWISE_STATE_FILE", os.path.join("data", "meetwise_state.json"))
 
 
 workspaces = {}
@@ -28,6 +30,50 @@ summaries = {}
 
 def _gen_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:8]}"
+
+
+def _load_memory_state() -> None:
+    global workspaces, teams, rooms, summaries
+
+    if DB_ENABLED or not os.path.exists(LOCAL_STATE_FILE):
+        return
+
+    try:
+        with open(LOCAL_STATE_FILE, "r", encoding="utf-8") as handle:
+            raw_state = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[state] Failed to load local state from {LOCAL_STATE_FILE}: {exc}")
+        return
+
+    workspaces = raw_state.get("workspaces", {})
+    teams = raw_state.get("teams", {})
+    rooms = raw_state.get("rooms", {})
+    summaries = raw_state.get("summaries", {})
+
+
+def _persist_memory_state() -> None:
+    if DB_ENABLED:
+        return
+
+    try:
+        state_dir = os.path.dirname(LOCAL_STATE_FILE)
+        if state_dir:
+            os.makedirs(state_dir, exist_ok=True)
+
+        with open(LOCAL_STATE_FILE, "w", encoding="utf-8") as handle:
+            json.dump(
+                {
+                    "workspaces": workspaces,
+                    "teams": teams,
+                    "rooms": rooms,
+                    "summaries": summaries,
+                },
+                handle,
+                ensure_ascii=True,
+                indent=2,
+            )
+    except OSError as exc:
+        print(f"[state] Failed to persist local state to {LOCAL_STATE_FILE}: {exc}")
 
 
 def _db_headers(prefer_return: bool = False) -> dict:
@@ -214,6 +260,7 @@ def create_workspace(name: str, user: dict | None = None) -> dict:
             "name": name,
             "teams": [],
         }
+        _persist_memory_state()
         return {"workspace_id": ws_id, "name": name}
 
     user_id = user.get("id") if user else None
@@ -279,6 +326,7 @@ def create_team(workspace_id: str, team_name: str, user: dict | None = None) -> 
             "workspace_id": workspace_id,
         }
         ws["teams"].append(team_id)
+        _persist_memory_state()
         return {"team_id": team_id, "team_name": team_name}
 
     ws = get_workspace(workspace_id)
@@ -384,6 +432,7 @@ def create_room(room_code: str, workspace_id: str, team_id: str, meeting_type: s
             "started_at": datetime.now(timezone.utc).isoformat(),
             "uploads_received": 0,
         }
+        _persist_memory_state()
         return {"room_code": room_code, "participant_id": participant_id}
 
     team_row = _db_single(
@@ -442,6 +491,7 @@ def join_room(room_code: str, participant_name: str, user: dict | None = None) -
             "audio_path": None,
             "upload_received": False,
         }
+        _persist_memory_state()
         return {"room_code": room_code, "participant_id": participant_id}
 
     room_row = _db_single(
@@ -541,6 +591,7 @@ def end_room(room_code: str) -> bool:
         if room is None:
             return False
         room["is_active"] = False
+        _persist_memory_state()
         return True
 
     return bool(
@@ -565,6 +616,7 @@ def record_upload(room_code: str, participant_id: str | None = None, audio_path:
             1 for participant in room["participants"].values()
             if participant.get("upload_received")
         )
+        _persist_memory_state()
         return room["uploads_received"]
 
     if participant_id:
@@ -617,6 +669,7 @@ def save_summary(summary_id: str, team_id: str, workspace_id: str, room_code: st
 
     if not DB_ENABLED:
         summaries[summary_id] = entry
+        _persist_memory_state()
         return entry
 
     row = _db_insert(
@@ -857,3 +910,6 @@ def get_summary_as_markdown(summary_id: str) -> str | None:
         lines.append("")
 
     return "\n".join(lines)
+
+
+_load_memory_state()

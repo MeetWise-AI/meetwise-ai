@@ -3,6 +3,7 @@
 __pycache__/
 audio_store/
 summaries/
+data/
 *.pyc
 .DS_Store
 test_audio/

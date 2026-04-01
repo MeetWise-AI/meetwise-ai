@@ -89,7 +89,7 @@
     document.getElementById('create-workspace-btn').addEventListener('click', async () => {
         const name = document.getElementById('workspace-name-input').value.trim();
         if (!name) { showToast('Please enter a workspace name', 'error'); return; }
-
+        
         const btn = document.getElementById('create-workspace-btn');
         btn.disabled = true;
         btn.textContent = 'Creating...';
