@@ -76,6 +76,9 @@ pip install -r requirements.txt
 
 # Set up environment
 echo "GEMINI_API_KEY=your_key_here" > .env
+# Then add:
+# SUPABASE_URL=https://your-project.supabase.co
+# SUPABASE_ANON_KEY=your_supabase_anon_key
 
 # Create required directories
 mkdir audio_store summaries

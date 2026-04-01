@@ -6,11 +6,10 @@ Uses Google Generative AI (Gemini 1.5 Flash).
 import os
 import json
 import google.generativeai as genai
-from dotenv import load_dotenv
 from datetime import datetime, timezone
 import asyncio
 
-load_dotenv()
+import audio_storage
 
 # ──────────── Configure Gemini ────────────
 
@@ -61,16 +60,16 @@ Rules:
 Return ONLY the transcription. No headers, no labels, no explanations."""
 
     try:
-        # Upload the audio file to Gemini
-        audio_file = genai.upload_file(audio_path)
+        # Upload the audio file to Gemini, specifying the audio mime type
+        audio_file = genai.upload_file(audio_path, mime_type="audio/webm")
         
         print(f"[gemini] Uploaded file {audio_file.name}. Waiting for ACTIVE state...")
         while audio_file.state.name == "PROCESSING":
             await asyncio.sleep(2)
             audio_file = genai.get_file(audio_file.name)
             
-        if audio_file.state.name == "FAILED":
-            raise Exception(f"File processing failed for {audio_file.name}")
+        if audio_file.state.name != "ACTIVE":
+            raise Exception(f"File processing failed for {audio_file.name} (State: {audio_file.state.name})")
             
         response = model.generate_content([prompt, audio_file])
         
@@ -231,14 +230,28 @@ async def process_meeting(room_code: str, room_data: dict) -> dict:
     # Step 1: Transcribe each participant's audio
     transcripts = {}
     for pid, pinfo in room_data["participants"].items():
-        audio_path = os.path.join("audio_store", room_code, f"{pinfo['name']}.webm")
-        if os.path.exists(audio_path):
-            print(f"[gemini] Transcribing audio for {pinfo['name']}...")
-            transcript = await transcribe_audio(audio_path, pinfo["name"])
-            transcripts[pinfo["name"]] = transcript
-        else:
-            print(f"[gemini] No audio file found for {pinfo['name']} at {audio_path}")
-            transcripts[pinfo["name"]] = f"[No audio recorded for {pinfo['name']}]"
+        audio_reference = pinfo.get("audio_path") or os.path.join("audio_store", room_code, f"{pinfo['name']}.webm")
+        temp_audio_path = None
+
+        try:
+            if audio_reference and os.path.exists(audio_reference):
+                audio_path = audio_reference
+            elif pinfo.get("audio_path") and audio_storage.STORAGE_ENABLED:
+                print(f"[gemini] Downloading audio for {pinfo['name']} from Supabase Storage...")
+                audio_path = audio_storage.download_audio_to_temp(pinfo["audio_path"])
+                temp_audio_path = audio_path
+            else:
+                audio_path = audio_reference
+
+            if audio_path and os.path.exists(audio_path):
+                print(f"[gemini] Transcribing audio for {pinfo['name']}...")
+                transcript = await transcribe_audio(audio_path, pinfo["name"])
+                transcripts[pinfo["name"]] = transcript
+            else:
+                print(f"[gemini] No audio file found for {pinfo['name']} at {audio_reference}")
+                transcripts[pinfo["name"]] = f"[No audio recorded for {pinfo['name']}]"
+        finally:
+            audio_storage.cleanup_temp_file(temp_audio_path)
 
     # Step 2: Merge all transcripts
     merged = merge_transcripts(transcripts)

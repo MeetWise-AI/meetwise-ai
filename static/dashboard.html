@@ -21,6 +21,8 @@
             <div style="font-weight:600;" id="workspace-name-display">Loading...</div>
         </div>
         <div class="header-actions">
+            <div class="auth-status" data-auth-status>Sign in to unlock teams, meetings, and summaries.</div>
+            <button class="btn btn-ghost btn-sm" data-auth-toggle>Sign In</button>
             <button class="btn btn-secondary btn-sm" id="create-team-btn">+ Team</button>
             <button class="btn btn-primary btn-sm" id="new-meeting-btn">+ Meeting</button>
         </div>
@@ -64,9 +66,12 @@
 <div class="toast-container" id="toast-container"></div>
 
 <script src="/static/app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/static/auth.js"></script>
 <script>
     const wsId = sessionStorage.getItem('workspace_id');
     const wsName = sessionStorage.getItem('workspace_name');
+    const dashboardParams = new URLSearchParams(window.location.search);
 
     if (!wsId) {
         window.location.href = '/static/index.html';
@@ -80,6 +85,37 @@
         navigator.clipboard.writeText(wsId);
         showToast('Workspace ID copied!', 'success');
     });
+
+    async function ensureWorkspaceMembership() {
+        if (!MeetWiseAuth.getUser()) {
+            return;
+        }
+
+        const fallbackName = sessionStorage.getItem('user_name') || MeetWiseAuth.getUserDisplayName(MeetWiseAuth.getUser()) || 'Member';
+
+        try {
+            const res = await fetch('/api/workspace/join', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    workspace_id: wsId,
+                    user_name: fallbackName,
+                }),
+            });
+
+            if (!res.ok) {
+                throw new Error('Failed to sync workspace membership');
+            }
+
+            const data = await res.json();
+            sessionStorage.setItem('workspace_name', data.name || wsName || 'Workspace');
+            sessionStorage.setItem('user_name', fallbackName);
+            document.getElementById('workspace-name-display').textContent = data.name || wsName || 'Workspace';
+        } catch (error) {
+            console.error('[dashboard] Failed to sync workspace membership:', error);
+            throw error;
+        }
+    }
 
     // Load dashboard data
     async function loadDashboard() {
@@ -132,8 +168,7 @@
             } else {
                 for (const s of team.summaries) {
                     html += `
-                    <div class="card card-clickable summary-card" 
-                         onclick="window.location.href='/static/summary.html?id=${s.summary_id}'">
+                    <div class="card card-clickable summary-card" data-summary-id="${s.summary_id}">
                         <div class="summary-card-left">
                             <div class="summary-card-title">${escapeHtml(s.meeting_title)}</div>
                             <div class="summary-card-meta">
@@ -152,6 +187,19 @@
         }
 
         container.innerHTML = html;
+
+        container.querySelectorAll('[data-summary-id]').forEach(card => {
+            card.addEventListener('click', () => {
+                const summaryId = card.dataset.summaryId;
+                MeetWiseAuth.requireAuth({
+                    reason: 'Sign in to open meeting summaries.',
+                    nextUrl: `/static/summary.html?id=${summaryId}`,
+                    onAuthenticated: () => {
+                        window.location.href = `/static/summary.html?id=${summaryId}`;
+                    }
+                });
+            });
+        });
     }
 
     function getMeetingTypeBadge(type) {
@@ -161,8 +209,14 @@
 
     // Create Team Modal
     document.getElementById('create-team-btn').addEventListener('click', () => {
-        document.getElementById('create-team-modal').classList.add('active');
-        document.getElementById('team-name-input').focus();
+        MeetWiseAuth.requireAuth({
+            reason: 'Sign in to create a team in this workspace.',
+            nextUrl: '/static/dashboard.html?action=create-team',
+            onAuthenticated: () => {
+                document.getElementById('create-team-modal').classList.add('active');
+                document.getElementById('team-name-input').focus();
+            }
+        });
     });
 
     document.getElementById('cancel-team-btn').addEventListener('click', () => {
@@ -170,6 +224,14 @@
     });
 
     document.getElementById('submit-team-btn').addEventListener('click', async () => {
+        if (!MeetWiseAuth.getUser()) {
+            MeetWiseAuth.requireAuth({
+                reason: 'Sign in to create a team in this workspace.',
+                onAuthenticated: () => document.getElementById('submit-team-btn').click()
+            });
+            return;
+        }
+
         const teamName = document.getElementById('team-name-input').value.trim();
         if (!teamName) { showToast('Please enter a team name', 'error'); return; }
 
@@ -195,7 +257,13 @@
 
     // New Meeting
     document.getElementById('new-meeting-btn').addEventListener('click', () => {
-        window.location.href = '/static/create-room.html';
+        MeetWiseAuth.requireAuth({
+            reason: 'Sign in to start a new meeting.',
+            nextUrl: '/static/create-room.html',
+            onAuthenticated: () => {
+                window.location.href = '/static/create-room.html';
+            }
+        });
     });
 
     // Modal close on overlay click
@@ -205,8 +273,49 @@
         }
     });
 
-    // Initial load
-    loadDashboard();
+    function maybeHandleDeferredAction() {
+        if (dashboardParams.get('action') !== 'create-team') return;
+        if (!MeetWiseAuth.getUser()) return;
+
+        dashboardParams.delete('action');
+        const nextUrl = dashboardParams.toString()
+            ? `${window.location.pathname}?${dashboardParams.toString()}`
+            : window.location.pathname;
+        window.history.replaceState({}, '', nextUrl);
+
+        document.getElementById('create-team-modal').classList.add('active');
+        document.getElementById('team-name-input').focus();
+    }
+
+    document.addEventListener('meetwise-auth-changed', (event) => {
+        if (!event.detail || !event.detail.signedIn) return;
+        maybeHandleDeferredAction();
+    });
+
+    async function bootDashboard() {
+        try {
+            await MeetWiseAuth.requireAuth({
+                reason: 'Register or log in to view this workspace dashboard.',
+                nextUrl: window.location.pathname + window.location.search,
+            });
+
+            if (!MeetWiseAuth.getUser()) {
+                return;
+            }
+
+            await ensureWorkspaceMembership();
+            maybeHandleDeferredAction();
+            await loadDashboard();
+        } catch (error) {
+            console.error('[dashboard] Boot failed:', error);
+            showToast('We could not open this workspace. Please join it again.', 'error');
+            setTimeout(() => {
+                window.location.href = '/static/index.html';
+            }, 1200);
+        }
+    }
+
+    bootDashboard();
 </script>
 
 </body>

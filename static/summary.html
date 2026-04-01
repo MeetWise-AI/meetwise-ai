@@ -16,6 +16,10 @@
             <div class="app-logo-icon">M</div>
             <div class="app-logo-text">Meet<span>Wise</span></div>
         </a>
+        <div class="header-actions">
+            <div class="auth-status" data-auth-status>Sign in to unlock teams, meetings, and summaries.</div>
+            <button class="btn btn-ghost btn-sm" data-auth-toggle>Sign In</button>
+        </div>
     </header>
 
     <!-- Back button -->
@@ -36,9 +40,12 @@
 <div class="toast-container" id="toast-container"></div>
 
 <script src="/static/app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/static/auth.js"></script>
 <script>
     const urlParams = new URLSearchParams(window.location.search);
     const summaryId = urlParams.get('id');
+    let summaryLoaded = false;
 
     if (!summaryId) {
         document.getElementById('summary-content').innerHTML = `
@@ -50,7 +57,14 @@
                 </button>
             </div>`;
     } else {
-        loadSummary();
+        MeetWiseAuth.requireAuth({
+            reason: 'Sign in to view this meeting summary.',
+            onAuthenticated: () => {
+                if (summaryLoaded) return;
+                summaryLoaded = true;
+                loadSummary();
+            }
+        });
     }
 
     async function loadSummary() {
@@ -216,8 +230,24 @@
         document.getElementById('summary-content').innerHTML = html;
 
         // Wire up actions
-        document.getElementById('download-btn').addEventListener('click', () => {
-            window.location.href = `/api/summaries/${summaryId}/download`;
+        document.getElementById('download-btn').addEventListener('click', async () => {
+            try {
+                const res = await fetch(`/api/summaries/${summaryId}/download`);
+                if (!res.ok) throw new Error('Download failed');
+
+                const blob = await res.blob();
+                const url = window.URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `meeting-summary-${summaryId}.md`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                window.URL.revokeObjectURL(url);
+            } catch (error) {
+                console.error('[summary] Download failed:', error);
+                showToast('Failed to download summary.', 'error');
+            }
         });
 
         document.getElementById('copy-link-btn').addEventListener('click', () => {

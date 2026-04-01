@@ -17,6 +17,8 @@
             <div class="app-logo-text">Meet<span>Wise</span></div>
         </a>
         <div class="header-actions">
+            <div class="auth-status" data-auth-status>Sign in to unlock teams, meetings, and summaries.</div>
+            <button class="btn btn-ghost btn-sm" data-auth-toggle>Sign In</button>
             <button class="btn btn-ghost btn-sm" onclick="window.location.href='/static/dashboard.html'">
                 ← Dashboard
             </button>
@@ -80,6 +82,8 @@
 <div class="toast-container" id="toast-container"></div>
 
 <script src="/static/app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/static/auth.js"></script>
 <script>
     const wsId = sessionStorage.getItem('workspace_id');
     if (!wsId) window.location.href = '/static/index.html';
@@ -110,6 +114,14 @@
 
     // Create Room
     document.getElementById('create-room-btn').addEventListener('click', async () => {
+        if (!MeetWiseAuth.getUser()) {
+            MeetWiseAuth.requireAuth({
+                reason: 'Sign in to start a meeting.',
+                onAuthenticated: () => document.getElementById('create-room-btn').click()
+            });
+            return;
+        }
+
         const teamId = document.getElementById('team-select').value;
         const meetingType = document.getElementById('meeting-type-select').value;
         const hostName = document.getElementById('host-name-input').value.trim();
@@ -149,6 +161,14 @@
 
     // Join Room
     document.getElementById('join-room-btn').addEventListener('click', async () => {
+        if (!MeetWiseAuth.getUser()) {
+            MeetWiseAuth.requireAuth({
+                reason: 'Sign in to join a meeting room.',
+                onAuthenticated: () => document.getElementById('join-room-btn').click()
+            });
+            return;
+        }
+
         const roomCode = document.getElementById('join-room-code').value.trim().toUpperCase();
         const name = document.getElementById('join-name-input').value.trim();
 

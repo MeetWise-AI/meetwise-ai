@@ -17,6 +17,8 @@
             <div class="app-logo-text">Meet<span>Wise</span></div>
         </a>
         <div class="header-actions">
+            <div class="auth-status" data-auth-status>Sign in to unlock teams, meetings, and summaries.</div>
+            <button class="btn btn-ghost btn-sm" data-auth-toggle>Sign In</button>
             <div class="recording-indicator" id="recording-indicator" style="display:none;">
                 <div class="recording-dot"></div>
                 Recording from your mic
@@ -91,6 +93,8 @@
 <div class="toast-container" id="toast-container"></div>
 
 <script src="/static/app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/static/auth.js"></script>
 <script>
     // ── State ──
     const urlParams = new URLSearchParams(window.location.search);
@@ -116,7 +120,12 @@
 
         if (participantId) {
             // Already joined — show meeting view
-            showMeetingView();
+            MeetWiseAuth.requireAuth({
+                reason: 'Sign in to enter the meeting room.',
+                onAuthenticated: () => {
+                    showMeetingView();
+                }
+            });
         } else {
             // Show join form
             showJoinView();
@@ -130,6 +139,14 @@
         document.getElementById('join-room-code-display').textContent = roomCode;
 
         document.getElementById('join-btn').addEventListener('click', async () => {
+            if (!MeetWiseAuth.getUser()) {
+                MeetWiseAuth.requireAuth({
+                    reason: 'Sign in to join this meeting.',
+                    onAuthenticated: () => document.getElementById('join-btn').click()
+                });
+                return;
+            }
+
             const name = document.getElementById('join-name').value.trim();
             if (!name) { showToast('Please enter your name', 'error'); return; }
 

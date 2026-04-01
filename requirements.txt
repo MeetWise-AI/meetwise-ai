@@ -4,3 +4,4 @@ google-generativeai
 python-multipart
 python-dotenv
 jinja2
+requests
