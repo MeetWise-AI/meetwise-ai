@@ -6,16 +6,21 @@
     <meta name="description" content="Create your MeetWise AI account.">
     <title>Register - MeetWise AI</title>
     <link rel="stylesheet" href="/static/style.css">
+    <style>
+        .hidden { display: none !important; }
+        .otp-sent-text { margin-bottom: 24px; color: var(--text-muted); font-size: 0.95rem; }
+        #sent-email-display { color: var(--text-heading); font-weight: 600; }
+    </style>
 </head>
 <body>
 
 <div class="auth-page-shell">
     <div class="auth-page-card card">
-        <div class="auth-page-copy">
+        <div id="register-header" class="auth-page-copy">
             <p class="auth-page-kicker">Step 1 of 2</p>
             <h1 class="auth-page-title">Create your account first</h1>
             <p class="auth-page-text" id="auth-reason-copy">
-                Register once, then we will send you to the login screen so you can continue where you left off.
+                Register once, then we will send you to the dashboard so you can continue where you left off.
             </p>
         </div>
 
@@ -45,7 +50,27 @@
             </button>
         </form>
 
-        <div class="auth-page-footer">
+        <!-- OTP Verification Section -->
+        <div id="otp-section" class="hidden">
+            <div class="auth-page-copy">
+                <h1 class="auth-page-title">Verify your email</h1>
+                <p class="otp-sent-text">We've sent a verification code to <span id="sent-email-display"></span>. Enter it below to activate your account.</p>
+            </div>
+            <form class="auth-form" id="otp-form">
+                <div class="form-group">
+                    <label class="form-label" for="otp-code">Verification Code</label>
+                    <input class="form-input" id="otp-code" type="text" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" placeholder="Enter code" required>
+                </div>
+                <button class="btn btn-primary btn-lg auth-submit-btn" id="otp-verify-btn" type="submit">
+                    Verify Code
+                </button>
+            </form>
+            <button class="btn btn-link" id="otp-back-btn" type="button" style="width: 100%; margin-top: 1rem; color: var(--text-muted); font-size: 0.9rem;">
+                &larr; Back to edit email
+            </button>
+        </div>
+
+        <div class="auth-page-footer" id="footer-links">
             <span>Already registered?</span>
             <a class="auth-link-btn" id="login-link" href="/static/login.html">Go to login</a>
         </div>
@@ -62,6 +87,8 @@
     const nextUrl = MeetWiseAuth.getNextUrl('/static/dashboard.html');
     const reason = params.get('reason');
 
+    let pendingEmail = '';
+
     if (reason) {
         document.getElementById('auth-reason-copy').textContent = `${reason} Create your account first, then log in and continue.`;
     }
@@ -69,17 +96,29 @@
     document.getElementById('login-link').href = MeetWiseAuth.buildAuthUrl(MeetWiseAuth.paths.login, { nextUrl });
 
     async function redirectIfAuthenticated() {
+        console.log('[debug] checking auth state...');
         await MeetWiseAuth.init();
         if (MeetWiseAuth.getUser()) {
+            console.log('[debug] user already logged in, redirecting to dashboard');
             window.location.href = nextUrl;
         }
     }
 
-    document.getElementById('register-form').addEventListener('submit', async (event) => {
+    const registerHeader = document.getElementById('register-header');
+    const registerForm = document.getElementById('register-form');
+    const otpSection = document.getElementById('otp-section');
+    const footerLinks = document.getElementById('footer-links');
+    const sentEmailDisplay = document.getElementById('sent-email-display');
+
+    registerForm.addEventListener('submit', async (event) => {
         event.preventDefault();
+        console.log('[debug] register form submitted');
 
         const client = await MeetWiseAuth.ensureClient();
-        if (!client) return;
+        if (!client) {
+            console.error('[debug] Supabase client not found');
+            return;
+        }
 
         const fullName = document.getElementById('register-name').value.trim();
         const email = document.getElementById('register-email').value.trim();
@@ -106,6 +145,7 @@
         submitButton.textContent = 'Creating account...';
 
         try {
+            console.log('[debug] calling client.auth.signUp...');
             const { data, error } = await client.auth.signUp({
                 email,
                 password,
@@ -117,22 +157,32 @@
             });
 
             if (error) {
+                console.error('[debug] Supabase returned an error:', error);
                 throw error;
             }
 
-            if (data && data.session) {
-                await client.auth.signOut();
+            console.log('[debug] signUp successful. data:', data);
+
+            // If session is null, email confirmation is required (OTP sent)
+            if (!data.session) {
+                console.log('[debug] no session returned, triggering OTP UI flow');
+                pendingEmail = email;
+                sentEmailDisplay.textContent = email;
+                
+                // Toggle UI
+                registerHeader.classList.add('hidden');
+                registerForm.classList.add('hidden');
+                footerLinks.classList.add('hidden');
+                otpSection.classList.remove('hidden');
+                
+                showToast('Verification code sent to your email.', 'success');
+            } else {
+                console.log('[debug] session returned immediately, bypassing OTP flow');
+                showToast('Welcome to MeetWise AI!', 'success');
+                window.setTimeout(() => {
+                    window.location.href = nextUrl;
+                }, 1000);
             }
-
-            showToast('Account created. Log in to continue.', 'success');
-
-            window.setTimeout(() => {
-                window.location.href = MeetWiseAuth.buildAuthUrl(MeetWiseAuth.paths.login, {
-                    nextUrl,
-                    registered: true,
-                    email,
-                });
-            }, 500);
         } catch (error) {
             console.error('[auth] Registration failed:', error);
             showToast(error.message || 'Failed to register.', 'error');
@@ -140,6 +190,59 @@
             submitButton.disabled = false;
             submitButton.textContent = 'Create Account';
         }
+    });
+
+    document.getElementById('otp-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        console.log('[debug] OTP form submitted');
+
+        const client = await MeetWiseAuth.ensureClient();
+        if (!client) return;
+
+        const code = document.getElementById('otp-code').value.trim();
+        const verifyBtn = document.getElementById('otp-verify-btn');
+
+        if (code.length < 6) {
+            showToast('Enter the verification code.', 'error');
+            return;
+        }
+
+        verifyBtn.disabled = true;
+        verifyBtn.textContent = 'Verifying...';
+
+        try {
+            console.log('[debug] calling client.auth.verifyOtp...');
+            const { error } = await client.auth.verifyOtp({
+                email: pendingEmail,
+                token: code,
+                type: 'signup'
+            });
+
+            if (error) {
+                console.error('[debug] verification error:', error);
+                throw error;
+            }
+
+            console.log('[debug] verification successful');
+            showToast('Email verified! Redirecting...', 'success');
+            window.setTimeout(() => {
+                window.location.href = nextUrl;
+            }, 1000);
+        } catch (error) {
+            console.error('[auth] Verification failed:', error);
+            showToast(error.message || 'Invalid code. Try again.', 'error');
+        } finally {
+            verifyBtn.disabled = false;
+            verifyBtn.textContent = 'Verify Code';
+        }
+    });
+
+    document.getElementById('otp-back-btn').addEventListener('click', () => {
+        console.log('[debug] back button clicked');
+        otpSection.classList.add('hidden');
+        registerHeader.classList.remove('hidden');
+        registerForm.classList.remove('hidden');
+        footerLinks.classList.remove('hidden');
     });
 
     redirectIfAuthenticated();

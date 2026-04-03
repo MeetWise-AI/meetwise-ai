@@ -6,12 +6,23 @@
     <meta name="description" content="Log in to MeetWise AI.">
     <title>Login - MeetWise AI</title>
     <link rel="stylesheet" href="/static/style.css">
+    <style>
+        .hidden { display: none !important; }
+        .auth-page-copy h2 { font-size: 1.5rem; margin-top: 0; }
+        .recovery-text { margin-bottom: 24px; color: var(--text-muted); font-size: 0.95rem; }
+        #recovery-email-display { color: var(--text-heading); font-weight: 600; }
+        .forgot-link-container { text-align: right; margin-top: -10px; margin-bottom: 15px; }
+        .forgot-link { font-size: 0.85rem; color: var(--text-muted); text-decoration: none; transition: color 0.2s; }
+        .forgot-link:hover { color: var(--primary); }
+    </style>
 </head>
 <body>
 
 <div class="auth-page-shell">
     <div class="auth-page-card card">
-        <div class="auth-page-copy">
+        
+        <!-- Login Header -->
+        <div id="login-header" class="auth-page-copy">
             <p class="auth-page-kicker">Step 2 of 2</p>
             <h1 class="auth-page-title">Log in and continue</h1>
             <p class="auth-page-text" id="login-copy">
@@ -19,6 +30,7 @@
             </p>
         </div>
 
+        <!-- Login Form -->
         <form class="auth-form" id="login-form">
             <div class="form-group">
                 <label class="form-label" for="login-email">Email</label>
@@ -30,16 +42,76 @@
                 <input class="form-input" id="login-password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
             </div>
 
+            <div class="forgot-link-container">
+                <a href="#" class="forgot-link" id="show-recovery-link">Forgot Password?</a>
+            </div>
+
             <button class="btn btn-primary btn-lg auth-submit-btn" id="login-submit-btn" type="submit">
                 Log In
             </button>
         </form>
 
-        <button class="btn btn-secondary auth-submit-btn" id="forgot-password-btn" type="button">
-            Forgot Password? Email Me a Magic Link
+        <!-- Recovery Step 1: Request OTP -->
+        <div id="recovery-step-1" class="hidden">
+            <div class="auth-page-copy">
+                <h2>Reset Password</h2>
+                <p class="recovery-text">Enter your email and we'll send you a code to reset your password.</p>
+            </div>
+            <form class="auth-form" id="recovery-request-form">
+                <div class="form-group">
+                    <label class="form-label" for="recovery-email">Email</label>
+                    <input class="form-input" id="recovery-email" type="email" placeholder="you@example.com" required>
+                </div>
+                <button class="btn btn-primary btn-lg auth-submit-btn" id="recovery-request-btn" type="submit">
+                    Send Code
+                </button>
+            </form>
+        </div>
+
+        <!-- Recovery Step 2: Verify OTP -->
+        <div id="recovery-step-2" class="hidden">
+            <div class="auth-page-copy">
+                <h2>Verify Code</h2>
+                <p class="recovery-text">Enter the verification code sent to <span id="recovery-email-display"></span></p>
+            </div>
+            <form class="auth-form" id="recovery-verify-form">
+                <div class="form-group">
+                    <label class="form-label" for="recovery-code">Verification Code</label>
+                    <input class="form-input" id="recovery-code" type="text" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" placeholder="Enter code" required>
+                </div>
+                <button class="btn btn-primary btn-lg auth-submit-btn" id="recovery-verify-btn" type="submit">
+                    Verify & Continue
+                </button>
+            </form>
+        </div>
+
+        <!-- Recovery Step 3: Set New Password -->
+        <div id="recovery-step-3" class="hidden">
+            <div class="auth-page-copy">
+                <h2>New Password</h2>
+                <p class="recovery-text">Choose a secure new password for your account.</p>
+            </div>
+            <form class="auth-form" id="recovery-update-form">
+                <div class="form-group">
+                    <label class="form-label" for="new-password">New Password</label>
+                    <input class="form-input" id="new-password" type="password" placeholder="At least 6 characters" required minlength="6">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="confirm-new-password">Confirm Password</label>
+                    <input class="form-input" id="confirm-new-password" type="password" placeholder="Repeat your new password" required minlength="6">
+                </div>
+                <button class="btn btn-primary btn-lg auth-submit-btn" id="recovery-update-btn" type="submit">
+                    Update Password
+                </button>
+            </form>
+        </div>
+
+        <!-- Back Button for Recovery -->
+        <button class="btn btn-link hidden" id="recovery-back-btn" type="button" style="width: 100%; margin-top: 1rem; color: var(--text-muted); font-size: 0.9rem;">
+            &larr; Back to login
         </button>
 
-        <div class="auth-page-footer">
+        <div class="auth-page-footer" id="footer-links">
             <span>New here?</span>
             <a class="auth-link-btn" id="register-link" href="/static/register.html">Register first</a>
         </div>
@@ -55,8 +127,18 @@
     const params = new URLSearchParams(window.location.search);
     const nextUrl = MeetWiseAuth.getNextUrl('/static/dashboard.html');
     const reason = params.get('reason');
-    const email = params.get('email');
+    const emailParam = params.get('email');
     const registered = params.get('registered') === '1';
+
+    let recoveryEmail = '';
+
+    const loginHeader = document.getElementById('login-header');
+    const loginForm = document.getElementById('login-form');
+    const footerLinks = document.getElementById('footer-links');
+    const recoveryStep1 = document.getElementById('recovery-step-1');
+    const recoveryStep2 = document.getElementById('recovery-step-2');
+    const recoveryStep3 = document.getElementById('recovery-step-3');
+    const recoveryBackBtn = document.getElementById('recovery-back-btn');
 
     if (reason) {
         document.getElementById('login-copy').textContent = `${reason} Log in and we will take you back there.`;
@@ -64,67 +146,64 @@
         document.getElementById('login-copy').textContent = 'Your account is ready. Log in now and continue to MeetWise.';
     }
 
-    if (email) {
-        document.getElementById('login-email').value = email;
+    if (emailParam) {
+        document.getElementById('login-email').value = emailParam;
     }
 
     document.getElementById('register-link').href = MeetWiseAuth.buildAuthUrl(MeetWiseAuth.paths.register, { nextUrl });
 
-    async function maybeRedirectAuthenticated() {
-        await MeetWiseAuth.init();
+    // Show/Hide Recovery UI
+    function showRecoveryStep(step) {
+        loginHeader.classList.add('hidden');
+        loginForm.classList.add('hidden');
+        footerLinks.classList.add('hidden');
+        recoveryStep1.classList.add('hidden');
+        recoveryStep2.classList.add('hidden');
+        recoveryStep3.classList.add('hidden');
+        recoveryBackBtn.classList.remove('hidden');
 
-        if (MeetWiseAuth.getUser()) {
-            window.location.href = nextUrl;
-            return;
-        }
-
-        const client = MeetWiseAuth.getClient();
-        if (!client) {
-            return;
-        }
-
-        client.auth.onAuthStateChange((event, session) => {
-            if (!session || !session.user) {
-                return;
-            }
-
-            if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'PASSWORD_RECOVERY') {
-                window.location.href = nextUrl;
-            }
-        });
+        if (step === 1) recoveryStep1.classList.remove('hidden');
+        else if (step === 2) recoveryStep2.classList.remove('hidden');
+        else if (step === 3) recoveryStep3.classList.remove('hidden');
     }
 
+    function resetToLogin() {
+        loginHeader.classList.remove('hidden');
+        loginForm.classList.remove('hidden');
+        footerLinks.classList.remove('hidden');
+        recoveryStep1.classList.add('hidden');
+        recoveryStep2.classList.add('hidden');
+        recoveryStep3.classList.add('hidden');
+        recoveryBackBtn.classList.add('hidden');
+    }
+
+    document.getElementById('show-recovery-link').addEventListener('click', (e) => {
+        e.preventDefault();
+        showRecoveryStep(1);
+        const email = document.getElementById('login-email').value.trim();
+        if (email) document.getElementById('recovery-email').value = email;
+    });
+
+    document.getElementById('recovery-back-btn').addEventListener('click', resetToLogin);
+
+    // Standard Login
     document.getElementById('login-form').addEventListener('submit', async (event) => {
         event.preventDefault();
-
         const client = await MeetWiseAuth.ensureClient();
         if (!client) return;
 
-        const loginEmail = document.getElementById('login-email').value.trim();
+        const email = document.getElementById('login-email').value.trim();
         const password = document.getElementById('login-password').value;
         const submitButton = document.getElementById('login-submit-btn');
-
-        if (!loginEmail || !password) {
-            showToast('Enter both email and password.', 'error');
-            return;
-        }
 
         submitButton.disabled = true;
         submitButton.textContent = 'Logging in...';
 
         try {
-            const { error } = await client.auth.signInWithPassword({
-                email: loginEmail,
-                password,
-            });
-
-            if (error) {
-                throw error;
-            }
-
+            const { error } = await client.auth.signInWithPassword({ email, password });
+            if (error) throw error;
             window.location.href = nextUrl;
         } catch (error) {
-            console.error('[auth] Login failed:', error);
             showToast(error.message || 'Login failed.', 'error');
         } finally {
             submitButton.disabled = false;
@@ -132,46 +211,111 @@
         }
     });
 
-    document.getElementById('forgot-password-btn').addEventListener('click', async () => {
+    // Recovery Step 1: Request Code
+    document.getElementById('recovery-request-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
         const client = await MeetWiseAuth.ensureClient();
         if (!client) return;
 
-        const loginEmail = document.getElementById('login-email').value.trim();
-        const button = document.getElementById('forgot-password-btn');
+        const email = document.getElementById('recovery-email').value.trim();
+        const btn = document.getElementById('recovery-request-btn');
 
-        if (!loginEmail) {
-            showToast('Enter your email first so we know where to send the magic link.', 'error');
-            document.getElementById('login-email').focus();
-            return;
-        }
-
-        button.disabled = true;
-        button.textContent = 'Sending magic link...';
+        btn.disabled = true;
+        btn.textContent = 'Sending...';
 
         try {
-            const { error } = await client.auth.signInWithOtp({
-                email: loginEmail,
-                options: {
-                    shouldCreateUser: false,
-                    emailRedirectTo: `${window.location.origin}/static/login.html?next=${encodeURIComponent(nextUrl)}`,
-                },
-            });
-
-            if (error) {
-                throw error;
-            }
-
-            showToast('Magic link sent. Click it and you will be logged in automatically.', 'success');
+            const { error } = await client.auth.resetPasswordForEmail(email);
+            if (error) throw error;
+            
+            recoveryEmail = email;
+            document.getElementById('recovery-email-display').textContent = email;
+            showRecoveryStep(2);
+            showToast('Recovery code sent to your email.', 'success');
         } catch (error) {
-            console.error('[auth] Magic link request failed:', error);
-            showToast(error.message || 'Failed to send magic link.', 'error');
+            showToast(error.message || 'Failed to send code.', 'error');
         } finally {
-            button.disabled = false;
-            button.textContent = 'Forgot Password? Email Me a Magic Link';
+            btn.disabled = false;
+            btn.textContent = 'Send Code';
         }
     });
 
-    maybeRedirectAuthenticated();
+    // Recovery Step 2: Verify Code
+    document.getElementById('recovery-verify-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const client = await MeetWiseAuth.ensureClient();
+        if (!client) return;
+
+        const token = document.getElementById('recovery-code').value.trim();
+        const btn = document.getElementById('recovery-verify-btn');
+
+        if (token.length < 6) {
+            showToast('Enter the verification code.', 'error');
+            return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = 'Verifying...';
+
+        try {
+            const { error } = await client.auth.verifyOtp({
+                email: recoveryEmail,
+                token,
+                type: 'recovery'
+            });
+            if (error) throw error;
+            
+            showRecoveryStep(3);
+            showToast('Code verified! Set your new password.', 'success');
+        } catch (error) {
+            showToast(error.message || 'Invalid code.', 'error');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Verify & Continue';
+        }
+    });
+
+    // Recovery Step 3: Update Password
+    document.getElementById('recovery-update-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const client = await MeetWiseAuth.ensureClient();
+        if (!client) return;
+
+        const password = document.getElementById('new-password').value;
+        const confirmPassword = document.getElementById('confirm-new-password').value;
+        const btn = document.getElementById('recovery-update-btn');
+
+        if (password !== confirmPassword) {
+            showToast('Passwords do not match.', 'error');
+            return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = 'Updating...';
+
+        try {
+            const { error } = await client.auth.updateUser({ password });
+            if (error) throw error;
+            
+            showToast('Password updated! Redirecting...', 'success');
+            window.setTimeout(() => {
+                window.location.href = nextUrl;
+            }, 1000);
+        } catch (error) {
+            showToast(error.message || 'Failed to update password.', 'error');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Update Password';
+        }
+    });
+
+    async function checkExistingSession() {
+        await MeetWiseAuth.init();
+        if (MeetWiseAuth.getUser()) {
+            window.location.href = nextUrl;
+        }
+    }
+
+    checkExistingSession();
 </script>
 
 </body>
